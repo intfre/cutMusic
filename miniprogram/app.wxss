@@ -1,0 +1,17 @@
+page {
+  background: #f3f6f2;
+  color: #172a23;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 30rpx;
+}
+
+button {
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  line-height: 1.35;
+}
+
+button::after {
+  border: 0;
+}

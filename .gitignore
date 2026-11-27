@@ -1,0 +1,6 @@
+node_modules/
+project.private.config.json
+.DS_Store
+
+# 本地测试音频
+/assets/*.mp3

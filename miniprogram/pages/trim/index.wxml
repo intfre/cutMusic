@@ -1,0 +1,115 @@
+<view class="screen">
+  <view class="file-card">
+    <view class="file-content">
+      <view class="sound-mark" aria-hidden="true">
+        <view class="bar bar-one" />
+        <view class="bar bar-two" />
+        <view class="bar bar-three" />
+        <view class="bar bar-four" />
+        <view class="bar bar-five" />
+      </view>
+      <view class="file-info">
+        <view class="file-title" wx:if="{{source}}">{{source.name}}</view>
+        <view class="file-title" wx:else>选择要剪辑的音频</view>
+        <view class="file-detail" wx:if="{{source}}">原音频时长 {{totalLabel}}</view>
+        <view class="file-detail" wx:else>MP3、M4A、WAV · 最大 {{maxFileSizeMb}} MB</view>
+      </view>
+    </view>
+    <button class="select-button" hover-class="pressed" bindtap="chooseAudio" disabled="{{!!busy}}" loading="{{busy === 'reading'}}">
+      {{busy === 'reading' ? '正在读取音频' : (source ? '换一首音频' : '从微信选音频')}}
+    </button>
+  </view>
+
+  <view class="card edit-card">
+    <view class="edit-header">
+      <view class="section-heading">剪掉哪一段</view>
+      <button wx:if="{{source && !result}}" class="edit-reset" hover-class="pressed" bindtap="restartEdit" disabled="{{!!busy}}">重新编辑</button>
+    </view>
+    <view class="cut-row">
+      <text class="cut-label" id="head-label">剪掉开头</text>
+      <view class="number-field {{source ? '' : 'field-disabled'}}">
+        <input type="digit" value="{{head}}" disabled="{{!source || !!busy}}" maxlength="8" data-field="head" aria-labelledby="head-label" bindinput="changeCut" bindblur="normalizeCut" />
+        <text>秒</text>
+      </view>
+      <button class="preset {{head === '30' ? 'preset-active' : ''}}" hover-class="pressed" data-field="head" bindtap="presetCut" disabled="{{!source || !!busy}}">
+        {{head === '30' ? '取消 30 秒' : '剪 30 秒'}}
+      </button>
+    </view>
+    <view class="cut-row">
+      <text class="cut-label" id="tail-label">剪掉结尾</text>
+      <view class="number-field {{source ? '' : 'field-disabled'}}">
+        <input type="digit" value="{{tail}}" disabled="{{!source || !!busy}}" maxlength="8" data-field="tail" aria-labelledby="tail-label" bindinput="changeCut" bindblur="normalizeCut" />
+        <text>秒</text>
+      </view>
+      <button class="preset {{tail === '30' ? 'preset-active' : ''}}" hover-class="pressed" data-field="tail" bindtap="presetCut" disabled="{{!source || !!busy}}">
+        {{tail === '30' ? '取消 30 秒' : '剪 30 秒'}}
+      </button>
+    </view>
+
+    <view class="range-panel {{validation ? 'range-invalid' : ''}}">
+      <view class="range-summary">保留 {{keepStart}} – {{keepEnd}}</view>
+      <slider class="preview-slider" min="0" max="{{previewDurationMs || 1}}" step="1" value="{{previewMs}}"
+        activeColor="#34845e" backgroundColor="#cfdfd1" block-color="#28664b" block-size="22"
+        disabled="{{!previewDurationMs || !!busy || previewState === 'loading'}}" aria-label="试听进度"
+        bindchanging="scrubPreview" bindchange="seekPreview" bindtouchcancel="cancelScrub" />
+      <view class="preview-times">
+        <text class="preview-elapsed">{{previewElapsed}}</text>
+        <text>{{previewDurationLabel}}</text>
+      </view>
+      <view class="preview-source-time" wx:if="{{previewDurationMs}}">原音频位置 {{previewSourceTime}}</view>
+      <view class="range-message" wx:if="{{validation}}">{{validation}}</view>
+    </view>
+
+    <button class="preview-button {{previewState === 'playing' ? 'preview-active' : ''}}" hover-class="pressed" bindtap="preview" disabled="{{!source || !!validation || !!busy || previewState === 'loading'}}" loading="{{busy === 'previewing' || previewState === 'loading'}}">
+      <view class="play-glyph {{previewState === 'playing' ? 'pause-glyph' : ''}}" wx:if="{{busy !== 'previewing' && previewState !== 'loading'}}" aria-hidden="true" />
+      <text>{{previewState === 'playing' ? '暂停试听' : (busy === 'previewing' || previewState === 'loading' ? '正在准备试听' : '试听')}}</text>
+    </button>
+  </view>
+
+  <checkbox-group class="export-options" bindchange="changeConversion">
+    <label class="export-option">
+      <checkbox value="mp3" checked="{{convertToMp3}}" disabled="{{!!busy}}" color="#28664b" />
+      <text>转换为 MP3 格式</text>
+    </label>
+  </checkbox-group>
+
+  <view class="error" wx:if="{{error}}" aria-role="alert">{{error}}</view>
+
+  <button wx:if="{{!result || busy === 'exporting'}}" class="export-button" hover-class="pressed" bindtap="exportAudio" disabled="{{!source || !!validation || !!busy}}" loading="{{busy === 'exporting'}}">
+    {{busy === 'exporting' ? exportStatus : '剪辑并导出'}}
+  </button>
+
+  <view class="card result-card" wx:else>
+    <view class="result-header">
+      <view class="result-mark" aria-hidden="true">✓</view>
+      <view class="result-info">
+        <view class="result-title">音频已导出</view>
+        <view class="result-detail">{{result.name}} · {{result.duration}}</view>
+      </view>
+    </view>
+    <view class="result-buttons">
+      <button wx:if="{{source}}" class="link-button" hover-class="pressed" bindtap="restartEdit" disabled="{{!!busy}}">重新编辑</button>
+      <button class="share-button" hover-class="pressed" bindtap="shareResult">发到微信</button>
+    </view>
+  </view>
+  <button wx:if="{{cloudPending && !busy}}" class="link-button cloud-retry" hover-class="pressed" bindtap="resumeCloudExport">查询云端结果</button>
+
+  <view wx:if="{{transcodeChoice}}" class="transcode-overlay" bindtap="closeTranscodeChoice" catchtouchmove="keepTranscodeChoiceOpen">
+    <view class="transcode-dialog" aria-role="dialog" catchtap="keepTranscodeChoiceOpen">
+      <view class="transcode-title">转换为 MP3 格式</view>
+      <view class="transcode-message">本地转换时间较长，请选择转码方式。</view>
+      <button class="transcode-action" hover-class="pressed" data-mode="local" bindtap="chooseTranscode">
+        <text>本地转码</text>
+        <text class="transcode-estimate">预估 {{transcodeChoice.local}}</text>
+      </button>
+      <button class="transcode-action transcode-cloud" hover-class="pressed" data-mode="cloud" bindtap="chooseTranscode" disabled="{{!cloudAvailable || cloudPending}}">
+        <text>云端转码</text>
+        <text class="transcode-estimate">预估 {{transcodeChoice.cloud}}</text>
+      </button>
+      <view wx:if="{{!cloudAvailable}}" class="transcode-note">当前版本尚未配置云端转码服务。</view>
+      <view wx:elif="{{cloudPending}}" class="transcode-note">已有云端任务，请先查询结果。</view>
+      <view wx:else class="transcode-note">云端耗时含上传和下载，实际取决于网络。</view>
+      <button class="transcode-cancel" hover-class="pressed" bindtap="closeTranscodeChoice">取消</button>
+    </view>
+  </view>
+</view>

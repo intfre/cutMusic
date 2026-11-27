@@ -1,0 +1,15 @@
+{
+  "description": "从微信聊天选择音频，裁剪首尾并导出 MP3",
+  "projectname": "wechat-audio-trim",
+  "appid": "wx84195e811555f801",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "miniprogram/",
+  "cloudfunctionRoot": "cloudfunctions/",
+  "libVersion": "3.8.0",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "postcss": true,
+    "minified": true
+  }
+}

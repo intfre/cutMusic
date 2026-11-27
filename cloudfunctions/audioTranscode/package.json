@@ -1,0 +1,11 @@
+{
+  "name": "audio-transcode",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "@ffmpeg-installer/linux-x64": "4.1.0",
+    "@ffprobe-installer/linux-x64": "5.1.0",
+    "wx-server-sdk": "3.0.4"
+  }
+}

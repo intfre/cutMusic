@@ -1,0 +1,7 @@
+{
+  "name": "wechat-audio-trim",
+  "private": true,
+  "version": "1.0.0",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server/index.mjs", "test": "node --test" }
+}
