@@ -38,16 +38,18 @@
 .bar-four { height: 32rpx; }
 .bar-five { height: 18rpx; }
 
+.select-buttons { display: flex; gap: 16rpx; margin-top: 28rpx; }
 .select-button {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 1;
+  min-width: 0;
   min-height: 88rpx;
-  margin-top: 28rpx;
   border-radius: 20rpx;
   background: #eef8ec;
   color: #163f30;
-  font-size: 32rpx;
+  font-size: 30rpx;
   font-weight: 700;
 }
 .select-button[disabled] { background: #cbded3; color: #325648; }
@@ -55,7 +57,16 @@
 .card { margin-top: 26rpx; padding: 28rpx; border: 2rpx solid #e3ebe4; border-radius: 30rpx; background: #fff; }
 .edit-header { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 10rpx; }
 .section-heading { font-size: 36rpx; line-height: 1.4; font-weight: 700; }
-.edit-reset { flex: 0 0 176rpx; min-height: 72rpx; background: #eef5ee; color: #22533e; font-size: 27rpx; font-weight: 650; border-radius: 15rpx; }
+.edit-reset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 176rpx;
+  min-height: 72rpx;
+  font-size: 27rpx;
+  font-weight: 650;
+  border-radius: 15rpx;
+}
 .cut-row { display: flex; align-items: center; gap: 16rpx; padding: 17rpx 0; min-height: 81rpx; }
 .cut-row + .cut-row { border-top: 1rpx solid #e8eee9; }
 .cut-label { flex: 1; white-space: nowrap; font-weight: 600; }
@@ -92,6 +103,11 @@
   font-weight: 650;
   white-space: nowrap;
 }
+.reset-button:not([disabled]) {
+  border-color: #f1c7c3;
+  background: #fce8e6;
+  color: #9f241c;
+}
 .preview-button { width: 100%; margin-top: 22rpx; }
 .preview-button[disabled] { color: #65736b; border-color: #e8ede8; background: #fbfcfb; }
 .preview-active { background: #e5f2e7; }
@@ -127,6 +143,44 @@
   font-weight: 700;
 }
 .export-button[disabled] { background: #dce8de; color: #567062; }
+.export-status {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border: 2rpx solid #dce7de;
+  border-radius: 23rpx;
+  background: #f8fcf7;
+  color: #22533e;
+}
+.export-status-row { display: flex; align-items: center; gap: 18rpx; }
+.export-status-copy { flex: 1; min-width: 0; }
+.export-status-title { font-size: 30rpx; font-weight: 700; line-height: 1.35; }
+.export-status-hint { margin-top: 5rpx; color: #496456; font-size: 26rpx; line-height: 1.4; }
+.export-status-percent { font-size: 28rpx; font-weight: 650; font-variant-numeric: tabular-nums; }
+.export-spinner-wrap {
+  display: flex;
+  flex: 0 0 66rpx;
+  height: 66rpx;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #e4f0e6;
+}
+.export-spinner {
+  box-sizing: border-box;
+  width: 32rpx;
+  height: 32rpx;
+  border: 4rpx solid #b7d0be;
+  border-top-color: #28664b;
+  border-radius: 50%;
+  animation: export-spin 900ms linear infinite;
+}
+.export-progress-track { height: 8rpx; margin-top: 16rpx; overflow: hidden; border-radius: 999rpx; background: #dce9de; }
+.export-progress-fill { height: 100%; border-radius: inherit; background: #34845e; transition: width 160ms ease-out; }
+@keyframes export-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .export-spinner { animation: none; }
+  .export-progress-fill { transition: none; }
+}
 .pressed { opacity: .77; }
 .error { margin-top: 18rpx; padding: 17rpx 20rpx; border-radius: 15rpx; background: #fff0e7; color: #842e19; font-size: 27rpx; line-height: 1.5; }
 .result-card { background: #f8fcf7; }

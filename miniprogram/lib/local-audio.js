@@ -1,4 +1,4 @@
-const { maxDurationMinutes } = require('../config');
+const { maxDurationMinutes, maxFileBytes, maxFileSizeMb } = require('../config');
 
 const maxDuration = maxDurationMinutes * 60;
 const encodeBlockSize = 1152;
@@ -159,7 +159,7 @@ async function detectAudioFormat(file) {
   }
 }
 
-async function trimLocalAudio(file, format, head, tail, isAborted, onProgress) {
+async function trimLocalAudio(file, format, head, tail, isAborted, onProgress, { fromVideo = false } = {}) {
   const localPath = nextOutputPath(format);
   const fs = wx.getFileSystemManager();
   const canWriteAt = ['open', 'write', 'close'].every((method) => typeof fs[method] === 'function');
@@ -168,8 +168,18 @@ async function trimLocalAudio(file, format, head, tail, isAborted, onProgress) {
   let hasFile = false;
   let fd;
   let written = 0;
-  const read = (position, length) => readRange(file, position, length);
+  const read = async (position, length) => {
+    try {
+      return await readRange(file, position, length);
+    } catch (error) {
+      if (fromVideo) throw new Error('无法读取视频，请确认视频已下载到手机后重试。');
+      throw error;
+    }
+  };
   const write = async (bytes, position = written) => {
+    if (fromVideo && position + bytes.byteLength > maxFileBytes) {
+      throw new Error(`提取出的音频超过 ${maxFileSizeMb} MB，请先在相册里截短视频。`);
+    }
     try {
       if (canWriteAt) {
         if (fd == null) ({ fd } = await fileCall('open', { filePath: localPath, flag: 'w' }));
@@ -193,7 +203,11 @@ async function trimLocalAudio(file, format, head, tail, isAborted, onProgress) {
     let result;
     if (format === 'mp3') result = await require('./mp3-frames').trimMp3Frames(options);
     else if (format === 'wav') result = await require('./wav-trim').trimWav(options);
-    else if (format === 'm4a') result = await require('./m4a-trim').trimM4a({ ...options, canWriteAt });
+    else if (format === 'm4a') {
+      result = await require('./m4a-trim').trimM4a({
+        ...options, canWriteAt, fromVideo, validateDuration: fromVideo ? checkDuration : undefined
+      });
+    }
     if (fd != null) {
       try {
         await fileCall('close', { fd });
@@ -204,11 +218,16 @@ async function trimLocalAudio(file, format, head, tail, isAborted, onProgress) {
     }
     if (!result) return null;
     validResult = true;
+    if (fromVideo) return { path: localPath, ownedPath: localPath, name: file.name + '.m4a', size: written, duration: result.duration };
     return localResult(file.name, localPath, result.duration, format);
   } finally {
     if (fd != null) await fileCall('close', { fd }).catch(() => {});
     if (!validResult) discardLocalFile(localPath);
   }
+}
+
+function extractVideoAudio(file, isAborted, onProgress) {
+  return trimLocalAudio(file, 'm4a', 0, 0, isAborted, onProgress, { fromVideo: true });
 }
 
 async function encodeLocalAudio(source, start, end, isAborted, onProgress = () => {}) {
@@ -268,4 +287,4 @@ async function encodeLocalAudio(source, start, end, isAborted, onProgress = () =
   return localResult(source.name, localPath, (endFrame - startFrame) / sampleRate, 'mp3');
 }
 
-module.exports = { detectAudioFormat, readAudioDuration, readLocalAudio, closeAudioContext, trimLocalAudio, encodeLocalAudio, discardLocalFile };
+module.exports = { detectAudioFormat, readAudioDuration, readLocalAudio, closeAudioContext, trimLocalAudio, extractVideoAudio, encodeLocalAudio, discardLocalFile };

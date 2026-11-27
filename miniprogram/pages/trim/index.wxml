@@ -10,20 +10,25 @@
       </view>
       <view class="file-info">
         <view class="file-title" wx:if="{{source}}">{{source.name}}</view>
-        <view class="file-title" wx:else>选择要剪辑的音频</view>
-        <view class="file-detail" wx:if="{{source}}">原音频时长 {{totalLabel}}</view>
-        <view class="file-detail" wx:else>MP3、M4A、WAV · 最大 {{maxFileSizeMb}} MB</view>
+        <view class="file-title" wx:else>选择音频或视频</view>
+        <view class="file-detail" wx:if="{{source}}">{{source.fromVideo ? '已从视频提取' : '原音频时长'}} {{totalLabel}}</view>
+        <view class="file-detail" wx:else>MP3、M4A、WAV · 音频最大 {{maxFileSizeMb}} MB</view>
       </view>
     </view>
-    <button class="select-button" hover-class="pressed" bindtap="chooseAudio" disabled="{{!!busy}}" loading="{{busy === 'reading'}}">
-      {{busy === 'reading' ? '正在读取音频' : (source ? '换一首音频' : '从微信选音频')}}
-    </button>
+    <view class="select-buttons">
+      <button class="select-button" hover-class="pressed" bindtap="chooseAudio" disabled="{{!!busy}}" loading="{{busy === 'reading'}}">
+        {{busy === 'reading' ? '正在读取' : '从微信选音频'}}
+      </button>
+      <button class="select-button" hover-class="pressed" bindtap="chooseVideo" disabled="{{!!busy}}" loading="{{busy === 'extracting'}}">
+        {{busy === 'extracting' ? '提取中 ' + videoProgress + '%' : '选视频'}}
+      </button>
+    </view>
   </view>
 
   <view class="card edit-card">
     <view class="edit-header">
       <view class="section-heading">剪掉哪一段</view>
-      <button wx:if="{{source && !result}}" class="edit-reset" hover-class="pressed" bindtap="restartEdit" disabled="{{!!busy}}">重新编辑</button>
+      <button wx:if="{{source && !result}}" class="edit-reset reset-button" hover-class="pressed" bindtap="restartEdit" disabled="{{!!busy}}">重新编辑</button>
     </view>
     <view class="cut-row">
       <text class="cut-label" id="head-label">剪掉开头</text>
@@ -56,7 +61,9 @@
         <text class="preview-elapsed">{{previewElapsed}}</text>
         <text>{{previewDurationLabel}}</text>
       </view>
-      <view class="preview-source-time" wx:if="{{previewDurationMs}}">原音频位置 {{previewSourceTime}}</view>
+      <view class="preview-source-time" wx:if="{{previewDurationMs}}">
+        原音频位置 {{previewSourceTime}}<text wx:if="{{previewSeeking && previewState === 'playing'}}"> · 正在跳转</text>
+      </view>
       <view class="range-message" wx:if="{{validation}}">{{validation}}</view>
     </view>
 
@@ -75,8 +82,23 @@
 
   <view class="error" wx:if="{{error}}" aria-role="alert">{{error}}</view>
 
-  <button wx:if="{{!result || busy === 'exporting'}}" class="export-button" hover-class="pressed" bindtap="exportAudio" disabled="{{!source || !!validation || !!busy}}" loading="{{busy === 'exporting'}}">
-    {{busy === 'exporting' ? exportStatus : '剪辑并导出'}}
+  <view wx:if="{{busy === 'exporting'}}" class="export-status" aria-role="status">
+    <view class="export-status-row">
+      <view wx:if="{{exportProgress === null}}" class="export-spinner-wrap" aria-hidden="true">
+        <view class="export-spinner" />
+      </view>
+      <view class="export-status-copy">
+        <view class="export-status-title">{{exportStatus}}</view>
+        <view wx:if="{{exportHint}}" class="export-status-hint">{{exportHint}}</view>
+      </view>
+      <text wx:if="{{exportProgress !== null}}" class="export-status-percent">{{exportProgress}}%</text>
+    </view>
+    <view wx:if="{{exportProgress !== null}}" class="export-progress-track" aria-hidden="true">
+      <view class="export-progress-fill" style="width: {{exportProgress}}%;" />
+    </view>
+  </view>
+  <button wx:elif="{{!result}}" class="export-button" hover-class="pressed" bindtap="exportAudio" disabled="{{!source || !!validation || !!busy}}">
+    剪辑并导出
   </button>
 
   <view class="card result-card" wx:else>
@@ -88,7 +110,7 @@
       </view>
     </view>
     <view class="result-buttons">
-      <button wx:if="{{source}}" class="link-button" hover-class="pressed" bindtap="restartEdit" disabled="{{!!busy}}">重新编辑</button>
+      <button wx:if="{{source}}" class="link-button reset-button" hover-class="pressed" bindtap="restartEdit" disabled="{{!!busy}}">重新编辑</button>
       <button class="share-button" hover-class="pressed" bindtap="shareResult">发到微信</button>
     </view>
   </view>

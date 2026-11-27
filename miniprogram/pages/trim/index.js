@@ -1,7 +1,8 @@
-const { cloudEnv, maxFileBytes, maxFileSizeMb } = require('../../config');
-const { detectAudioFormat, readAudioDuration, readLocalAudio, closeAudioContext, trimLocalAudio, encodeLocalAudio, discardLocalFile } = require('../../lib/local-audio');
+const { cloudEnv, maxFileBytes, maxFileSizeMb, maxDurationMinutes } = require('../../config');
+const { detectAudioFormat, readAudioDuration, readLocalAudio, closeAudioContext, trimLocalAudio, extractVideoAudio, encodeLocalAudio, discardLocalFile } = require('../../lib/local-audio');
 const { UnsupportedMp3Error } = require('../../lib/mp3-frames');
 const { requestJob, uploadAudio, downloadAudio } = require('../../lib/cloud-transcode');
+const { createPreviewPlayer } = require('../../lib/preview-player');
 
 const cloudJobKey = 'audio-trim-wechat-cloud-job';
 
@@ -10,10 +11,11 @@ function estimatedMinutes(seconds) {
   return `${minutes} 分钟`;
 }
 
-function clock(milliseconds) {
+function clock(milliseconds, decimals = 3) {
   const total = Math.max(0, Math.round(milliseconds));
   const seconds = Math.floor(total / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${String(total % 1000).padStart(3, '0')}`;
+  const fraction = String(total % 1000).padStart(3, '0').slice(0, decimals);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${fraction}`;
 }
 
 function callWx(method, options) {
@@ -45,18 +47,22 @@ Page({
     keepEnd: '—',
     previewMs: 0,
     previewDurationMs: 0,
-    previewElapsed: '0:00.000',
+    previewElapsed: '0:00.0',
     previewDurationLabel: '—',
     previewSourceTime: '—',
     validation: '',
     error: '',
     busy: '',
+    videoProgress: 0,
     exportStatus: '',
+    exportProgress: null,
+    exportHint: '',
     convertToMp3: true,
     transcodeChoice: null,
     cloudAvailable: false,
     cloudPending: false,
     previewState: '',
+    previewSeeking: false,
     result: null
   },
 
@@ -78,7 +84,16 @@ Page({
     this.unloaded = true;
     this.stopPreview();
     this.clearResultFile();
+    discardLocalFile(this.sourceFile?.ownedPath);
     this.sourceFile = null;
+  },
+
+  setSource(file, format, duration, fromVideo = false) {
+    const previous = this.sourceFile;
+    this.sourceFile = file;
+    this.setData({ source: { name: file.name, duration, format, fromVideo }, totalLabel: clock(duration * 1000) });
+    this.setCuts('0', '0', true);
+    discardLocalFile(previous?.ownedPath);
   },
 
   async chooseAudio() {
@@ -99,16 +114,66 @@ Page({
       const format = await detectAudioFormat(file);
       const duration = await readAudioDuration(file.path);
       if (this.unloaded) return;
-      this.sourceFile = file;
-      const source = { name: file.name, duration, format };
-      this.setData({ source, totalLabel: clock(source.duration * 1000) });
-      this.setCuts('0', '0', true);
+      this.setSource(file, format, duration);
     } catch (error) {
       if (!this.unloaded && !isCancel(error)) {
         this.setData({ error: error.message || '无法读取音频，请重新选择文件。' });
       }
     } finally {
       if (!this.unloaded) this.setData({ busy: '' });
+    }
+  },
+
+  async pickVideoFile(fromChat) {
+    if (fromChat) {
+      const { tempFiles } = await callWx('chooseMessageFile', { count: 1, type: 'video' });
+      const file = tempFiles?.[0];
+      if (!file?.path) return null;
+      const name = (file.name || '').replace(/\.[^.]+$/, '').trim().slice(0, 90) || '聊天视频';
+      return { path: file.path, size: file.size, name: `${name}音频` };
+    }
+    const { tempFilePath, size, duration } = await callWx('chooseVideo', { sourceType: ['album'], compressed: false });
+    return tempFilePath ? { path: tempFilePath, size, duration, name: '相册视频音频' } : null;
+  },
+
+  async chooseVideo() {
+    if (this.data.busy) return;
+    this.stopPreview();
+    this.setData({ error: '', busy: 'choosing' });
+    let extracted;
+    let fromChat = false;
+    try {
+      const { tapIndex } = await callWx('showActionSheet', { itemList: ['微信聊天', '手机相册'] });
+      if (this.unloaded || (tapIndex !== 0 && tapIndex !== 1)) return;
+      fromChat = tapIndex === 0;
+      const video = await this.pickVideoFile(fromChat);
+      if (!video || this.unloaded) return;
+      if (video.duration > maxDurationMinutes * 60 + 0.05) {
+        throw new Error(`请选择 ${maxDurationMinutes} 分钟以内的视频。`);
+      }
+      if (!Number.isSafeInteger(video.size) || video.size <= 0) throw new Error('无法读取视频文件大小，请重新选择。');
+      this.setData({ busy: 'extracting', videoProgress: 0 });
+      extracted = await extractVideoAudio(
+        video,
+        () => this.unloaded,
+        (videoProgress) => {
+          if (!this.unloaded && videoProgress !== this.data.videoProgress) this.setData({ videoProgress });
+        }
+      );
+      if (!extracted || this.unloaded) return;
+      this.setSource(extracted, 'm4a', extracted.duration, true);
+      extracted = null;
+    } catch (error) {
+      if (!this.unloaded && !isCancel(error)) {
+        const fallback = fromChat
+          ? '无法打开聊天视频，请在原聊天里确认视频可以播放后重试。'
+          : '无法打开相册视频，请重新选择。';
+        const permissionError = !fromChat && /privacy|auth deny/i.test(error.errMsg || '');
+        this.setData({ error: error.message || (permissionError ? '无法访问相册，请检查微信的相册授权后再试。' : fallback) });
+      }
+    } finally {
+      discardLocalFile(extracted?.ownedPath);
+      if (!this.unloaded) this.setData({ busy: '', videoProgress: 0 });
     }
   },
 
@@ -162,7 +227,7 @@ Page({
       keepStart: clock(headMs),
       keepEnd: validation ? '—' : clock(headMs + durationMs),
       previewDurationMs: validation ? 0 : durationMs,
-      previewDurationLabel: validation ? '—' : clock(durationMs)
+      previewDurationLabel: validation ? '—' : clock(durationMs, 1)
     });
     this.setPlayhead(changed ? 0 : this.data.previewMs);
   },
@@ -171,12 +236,13 @@ Page({
     if (!Number.isFinite(value)) return;
     const ms = Math.min(this.data.previewDurationMs, Math.max(0, Math.round(value)));
     const headMs = Math.round((Number(this.data.head) || 0) * 1000);
-    const updates = {
-      previewElapsed: clock(ms),
-      previewSourceTime: this.data.previewDurationMs ? clock(headMs + ms) : '—'
-    };
-    if (updateSlider) updates.previewMs = ms;
-    this.setData(updates);
+    const elapsed = clock(ms, 1);
+    const sourceTime = this.data.previewDurationMs ? clock(headMs + ms, 1) : '—';
+    if (elapsed === this.data.previewElapsed && sourceTime === this.data.previewSourceTime &&
+        (!updateSlider || ms === this.data.previewMs)) return;
+    this.setData(updateSlider
+      ? { previewElapsed: elapsed, previewSourceTime: sourceTime, previewMs: ms }
+      : { previewElapsed: elapsed, previewSourceTime: sourceTime });
   },
 
   cutStart() {
@@ -196,15 +262,9 @@ Page({
   seekPreview(event) {
     this.scrubbing = false;
     this.setPlayhead(event.detail.value);
-    if (this.audio && this.data.previewState === 'playing') {
-      clearTimeout(this.previewEndTimer);
-      if (this.data.previewMs >= this.data.previewDurationMs) {
-        this.stopPreview();
-        return;
-      }
-      this.seekUntil = Date.now() + 1000;
-      this.audio.seek(this.cutStart() + this.data.previewMs / 1000);
-    }
+    if (!this.previewPlayer || this.data.previewState !== 'playing') return;
+    if (this.data.previewMs >= this.data.previewDurationMs) this.stopPreview();
+    else this.previewPlayer.seek(this.cutStart() + this.data.previewMs / 1000);
   },
 
   clearResultFile() {
@@ -262,8 +322,12 @@ Page({
     if (!this.unloaded) this.setData({ cloudPending: !!this.cloudJob });
   },
 
-  updateExportStatus(exportStatus) {
-    if (!this.unloaded && this.data.exportStatus !== exportStatus) this.setData({ exportStatus });
+  updateExportStatus(exportStatus, exportProgress = null, exportHint = '') {
+    if (this.unloaded) return;
+    if (this.data.exportStatus !== exportStatus ||
+        this.data.exportProgress !== exportProgress || this.data.exportHint !== exportHint) {
+      this.setData({ exportStatus, exportProgress, exportHint });
+    }
   },
 
   async getLocalMp3(head, tail) {
@@ -272,7 +336,7 @@ Page({
     try {
       if (this.unloaded) return null;
       return await encodeLocalAudio(local, head, local.duration - tail, () => this.unloaded,
-        (percent) => this.updateExportStatus(`本地转码中 ${percent}%`));
+        (percent) => this.updateExportStatus('本地转码中', percent));
     } finally {
       closeAudioContext(local.context);
     }
@@ -286,7 +350,7 @@ Page({
     const { format } = this.data.source;
     try {
       return await trimLocalAudio(this.sourceFile, format, head, tail, () => this.unloaded,
-        (percent) => this.updateExportStatus(`正在剪辑 ${percent}%`));
+        (percent) => this.updateExportStatus('正在剪辑', percent));
     } catch (error) {
       if (!(error instanceof UnsupportedMp3Error) || this.unloaded) throw error;
       const { confirm } = await callWx('showModal', {
@@ -309,7 +373,7 @@ Page({
       if (this.unloaded) return null;
       this.updateExportStatus('正在上传原音频');
       fileID = await uploadAudio(uploadPath, path, (progress) => {
-        this.updateExportStatus(`正在上传原音频 ${progress}%`);
+        this.updateExportStatus('正在上传原音频', progress);
       });
     } finally {
       if (!fileID) await requestJob('cancel', { id }).catch(() => {});
@@ -327,7 +391,7 @@ Page({
         await requestJob('enqueue', { id: job.id, fileID: job.fileID });
         this.rememberCloudJob({ id: job.id });
       }
-      this.updateExportStatus('正在云端转码，可以稍后回来查看');
+      this.updateExportStatus('正在云端转码', null, '可以稍后回来查看');
       while (!this.unloaded) {
         const status = await requestJob('status', { id: job.id });
         if (status.status === 'failed') {
@@ -358,7 +422,7 @@ Page({
   async runExport(mode) {
     if (this.data.busy) return;
     this.stopPreview();
-    this.setData({ error: '', busy: 'exporting', exportStatus: '正在准备导出' });
+    this.setData({ error: '', busy: 'exporting', exportStatus: '正在准备导出', exportProgress: null, exportHint: '' });
     try {
       const file = await (mode === 'resume' ? this.waitForCloudJob() : this.getResult(mode));
       if (this.unloaded || !file) {
@@ -373,16 +437,13 @@ Page({
         this.setData({ error: error.message || '处理音频失败，请重新选择文件后重试。' });
       }
     } finally {
-      if (!this.unloaded) this.setData({ busy: '', exportStatus: '' });
+      if (!this.unloaded) this.setData({ busy: '', exportStatus: '', exportProgress: null, exportHint: '' });
     }
   },
 
   async preview() {
     if (!this.data.source || this.data.validation || this.data.busy) return;
     if (this.data.previewState) {
-      if (this.audio && !this.scrubbing && Date.now() >= (this.seekUntil || 0)) {
-        this.setPlayhead((this.audio.currentTime - this.cutStart()) * 1000);
-      }
       this.stopPreview();
       return;
     }
@@ -403,110 +464,45 @@ Page({
   },
 
   playPreview() {
-    const audio = wx.createInnerAudioContext();
-    this.audio = audio;
     if (this.data.previewMs >= this.data.previewDurationMs) this.setPlayhead(0);
     const first = this.cutStart();
     const last = first + this.data.previewDurationMs / 1000;
-    let startAt = first + this.data.previewMs / 1000;
-    let playRequested = false;
-    let positioning = false;
     this.setData({ previewState: 'loading' });
-    const finish = () => {
-      if (this.audio === audio && this.data.previewState === 'playing' && Date.now() >= (this.seekUntil || 0)) {
+    this.previewPlayer = createPreviewPlayer(wx.createInnerAudioContext(), {
+      first,
+      last,
+      position: first + this.data.previewMs / 1000,
+      onPlaying: () => this.setData({ previewState: 'playing' }),
+      onSeeking: (previewSeeking) => this.setData({ previewSeeking }),
+      onPosition: (position) => {
+        if (this.scrubbing) return;
+        // 保留拖动落点的小数精度，连续播放时只向前更新到十分之一秒。
+        const ms = Math.floor(Math.max(0, position - first) * 10) * 100;
+        if (ms > this.data.previewMs) this.setPlayhead(ms);
+      },
+      onEnd: () => {
+        if (!this.scrubbing) this.setPlayhead(this.data.previewDurationMs);
         this.stopPreview();
-      }
-    };
-    const fail = () => {
-      if (this.audio !== audio) return;
-      this.stopPreview();
-      this.setData({ error: '试听未能开始，请再点一次「试听」。' });
-    };
-    const finishAtEnd = () => {
-      if (this.audio !== audio) return;
-      this.setPlayhead(this.data.previewDurationMs);
-      this.stopPreview();
-    };
-    const updatePosition = (position) => {
-      clearTimeout(this.previewEndTimer);
-      if (position >= last) {
-        finishAtEnd();
-        return;
-      }
-      this.previewEndTimer = setTimeout(finishAtEnd, (last - Math.max(first, position)) * 1000);
-      if (!this.scrubbing) this.setPlayhead((position - first) * 1000);
-      if (this.data.previewState !== 'playing') this.setData({ previewState: 'playing' });
-    };
-    const finishPositioning = () => {
-      const position = startAt;
-      startAt = 0;
-      positioning = false;
-      audio.volume = 1;
-      if (audio.paused) audio.play();
-      if (this.audio === audio) updatePosition(position);
-    };
-    audio.onCanplay(() => {
-      if (this.audio !== audio || playRequested) return;
-      playRequested = true;
-      audio.play();
-    });
-    audio.onPlay(() => {
-      if (this.audio !== audio) return;
-      if (startAt > 0) {
-        if (!positioning) {
-          positioning = true;
-          audio.seek(startAt);
-        }
-        return;
-      }
-      if (!this.seekUntil) updatePosition(Math.max(first, audio.currentTime || 0));
-    });
-    audio.onTimeUpdate(() => {
-      if (this.audio !== audio) return;
-      const position = audio.currentTime;
-      if (!Number.isFinite(position) || position <= 0) return;
-      if (startAt > 0) {
-        if (!positioning || position + 0.005 < startAt || position - startAt > 0.6) return;
-        finishPositioning();
-      }
-      clearTimeout(this.previewTimer);
-      if (Date.now() >= (this.seekUntil || 0)) updatePosition(position);
-    });
-    audio.onSeeked(() => {
-      if (this.audio !== audio) return;
-      if (positioning) {
-        finishPositioning();
-      } else if (this.seekUntil) {
-        const position = first + this.data.previewMs / 1000;
-        this.seekUntil = 0;
-        if (audio.paused) audio.play();
-        if (this.audio === audio) updatePosition(position);
+      },
+      onPause: () => this.stopPreview(),
+      onError: () => {
+        const wasSeeking = this.data.previewSeeking && this.data.previewState === 'playing';
+        this.stopPreview();
+        this.setData({ error: wasSeeking ? '试听未能跳转，请点「试听」重试。' : '试听未能开始，请再点一次「试听」。' });
       }
     });
-    audio.onWaiting(() => {
-      if (this.audio === audio) clearTimeout(this.previewEndTimer);
-    });
-    audio.onEnded(finishAtEnd);
-    audio.onPause(finish);
-    audio.onStop(finish);
-    audio.onError(fail);
-    this.previewTimer = setTimeout(fail, 10000);
-    // 先启动播放器再跳转；跳转完成前静音，避免听到片段开头。
-    audio.volume = startAt > 0 ? 0 : 1;
-    audio.src = this.sourceFile.path;
+    this.previewPlayer.open(this.sourceFile.path);
   },
 
   stopPreview() {
-    clearTimeout(this.previewTimer);
-    clearTimeout(this.previewEndTimer);
     this.scrubbing = false;
-    this.seekUntil = 0;
-    if (this.audio) {
-      const audio = this.audio;
-      this.audio = null;
-      audio.destroy();
+    if (this.previewPlayer) {
+      this.previewPlayer.close();
+      this.previewPlayer = null;
     }
-    if (!this.unloaded && this.data.previewState) this.setData({ previewState: '' });
+    if (!this.unloaded && (this.data.previewState || this.data.previewSeeking)) {
+      this.setData({ previewState: '', previewSeeking: false });
+    }
   },
 
   shareResult() {
